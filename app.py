@@ -4,9 +4,7 @@ UI + API + MCP 三合一
 """
 import os
 import re
-import json
 import logging
-import asyncio
 from pathlib import Path
 from typing import List, Optional
 from contextlib import asynccontextmanager
@@ -17,102 +15,84 @@ import random
 import s3tokenizer
 import scipy.io.wavfile as wavfile
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uvicorn
 
-# 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-# 全局模型实例
 model = None
 dataset = None
 config = None
 
-# 国际化文本
 I18N = {
     "zh-CN": {
         "title": "SoulX-Podcast 播客语音合成",
-        "spk1_audio": "说话人1 参考音频",
-        "spk1_text": "说话人1 参考文本",
-        "spk1_dialect": "说话人1 方言提示",
-        "spk2_audio": "说话人2 参考音频",
-        "spk2_text": "说话人2 参考文本",
-        "spk2_dialect": "说话人2 方言提示",
-        "dialogue": "对话文本",
-        "dialogue_hint": "[S1]文本[S2]文本...",
+        "spk_audio": "参考音频",
+        "spk_text": "参考文本",
+        "spk_dialect": "方言提示",
+        "dialogue": "合成文本",
         "generate": "生成语音",
         "seed": "随机种子",
         "gpu_status": "GPU状态",
-        "offload": "释放显存",
-        "params": "参数设置",
+        "offload": "释放缓存",
         "result": "生成结果",
         "processing": "处理中...",
+        "tips": "💡 提示",
+        "tips_content": "• 单人TTS: 只上传Speaker 1，文本用 [S1]<br>• 多人对话: 上传多个Speaker，文本用 [S1][S2]...<br>• 副语言标签: &lt;|laughter|&gt; &lt;|sigh|&gt; &lt;|breathing|&gt;<br>• 方言前缀: &lt;|Sichuan|&gt; &lt;|Yue|&gt; &lt;|Henan|&gt;",
     },
     "en": {
         "title": "SoulX-Podcast Speech Synthesis",
-        "spk1_audio": "Speaker 1 Reference Audio",
-        "spk1_text": "Speaker 1 Reference Text",
-        "spk1_dialect": "Speaker 1 Dialect Prompt",
-        "spk2_audio": "Speaker 2 Reference Audio",
-        "spk2_text": "Speaker 2 Reference Text",
-        "spk2_dialect": "Speaker 2 Dialect Prompt",
-        "dialogue": "Dialogue Text",
-        "dialogue_hint": "[S1]text[S2]text...",
+        "spk_audio": "Reference Audio",
+        "spk_text": "Reference Text",
+        "spk_dialect": "Dialect Prompt",
+        "dialogue": "Synthesis Text",
         "generate": "Generate",
         "seed": "Seed",
         "gpu_status": "GPU Status",
-        "offload": "Offload GPU",
-        "params": "Parameters",
+        "offload": "Clear Cache",
         "result": "Result",
         "processing": "Processing...",
+        "tips": "💡 Tips",
+        "tips_content": "• Monologue TTS: Upload Speaker 1 only, use [S1]<br>• Multi-speaker: Upload multiple speakers, use [S1][S2]...<br>• Paralinguistic: &lt;|laughter|&gt; &lt;|sigh|&gt; &lt;|breathing|&gt;<br>• Dialect prefix: &lt;|Sichuan|&gt; &lt;|Yue|&gt; &lt;|Henan|&gt;",
     },
     "zh-TW": {
         "title": "SoulX-Podcast 播客語音合成",
-        "spk1_audio": "說話人1 參考音頻",
-        "spk1_text": "說話人1 參考文本",
-        "spk1_dialect": "說話人1 方言提示",
-        "spk2_audio": "說話人2 參考音頻",
-        "spk2_text": "說話人2 參考文本",
-        "spk2_dialect": "說話人2 方言提示",
-        "dialogue": "對話文本",
-        "dialogue_hint": "[S1]文本[S2]文本...",
+        "spk_audio": "參考音頻",
+        "spk_text": "參考文本",
+        "spk_dialect": "方言提示",
+        "dialogue": "合成文本",
         "generate": "生成語音",
         "seed": "隨機種子",
         "gpu_status": "GPU狀態",
-        "offload": "釋放顯存",
-        "params": "參數設置",
+        "offload": "釋放緩存",
         "result": "生成結果",
         "processing": "處理中...",
+        "tips": "💡 提示",
+        "tips_content": "• 單人TTS: 只上傳Speaker 1，文本用 [S1]<br>• 多人對話: 上傳多個Speaker，文本用 [S1][S2]...<br>• 副語言標籤: &lt;|laughter|&gt; &lt;|sigh|&gt;<br>• 方言前綴: &lt;|Sichuan|&gt; &lt;|Yue|&gt; &lt;|Henan|&gt;",
     },
     "ja": {
-        "title": "SoulX-Podcast ポッドキャスト音声合成",
-        "spk1_audio": "話者1 参照音声",
-        "spk1_text": "話者1 参照テキスト",
-        "spk1_dialect": "話者1 方言プロンプト",
-        "spk2_audio": "話者2 参照音声",
-        "spk2_text": "話者2 参照テキスト",
-        "spk2_dialect": "話者2 方言プロンプト",
-        "dialogue": "対話テキスト",
-        "dialogue_hint": "[S1]テキスト[S2]テキスト...",
+        "title": "SoulX-Podcast 音声合成",
+        "spk_audio": "参照音声",
+        "spk_text": "参照テキスト",
+        "spk_dialect": "方言プロンプト",
+        "dialogue": "合成テキスト",
         "generate": "生成",
         "seed": "シード",
         "gpu_status": "GPU状態",
-        "offload": "GPUオフロード",
-        "params": "パラメータ",
+        "offload": "キャッシュクリア",
         "result": "結果",
         "processing": "処理中...",
+        "tips": "💡 ヒント",
+        "tips_content": "• 単独TTS: Speaker 1のみ、[S1]を使用<br>• 複数話者: 複数アップロード、[S1][S2]...<br>• 副言語: &lt;|laughter|&gt; &lt;|sigh|&gt;<br>• 方言: &lt;|Sichuan|&gt; &lt;|Yue|&gt; &lt;|Henan|&gt;",
     },
 }
 
 
 def load_model():
-    """启动时加载模型到GPU"""
     global model, dataset, config
-    
     from soulxpodcast.models.soulxpodcast import SoulXPodcast
     from soulxpodcast.config import Config, SoulXPodcastLLMConfig
     from soulxpodcast.utils.dataloader import PodcastInferHandler
@@ -128,24 +108,15 @@ def load_model():
         json_file=f"{model_path}/soulxpodcast_config.json"
     )
     
-    config = Config(
-        model=model_path,
-        enforce_eager=True,
-        llm_engine=llm_engine,
-        hf_config=hf_config
-    )
-    
+    config = Config(model=model_path, enforce_eager=True, llm_engine=llm_engine, hf_config=hf_config)
     model = SoulXPodcast(config)
     dataset = PodcastInferHandler(model.llm.tokenizer, None, config)
-    
-    logger.info("Model loaded successfully!")
+    logger.info("Model loaded!")
 
 
 def get_gpu_status():
-    """获取GPU状态"""
     if not torch.cuda.is_available():
         return {"available": False}
-    
     return {
         "available": True,
         "device": torch.cuda.get_device_name(0),
@@ -154,22 +125,14 @@ def get_gpu_status():
     }
 
 
-def generate_audio(
-    prompt_audio_paths: List[str],
-    prompt_texts: List[str],
-    dialogue_text: str,
-    dialect_prompts: List[str] = None,
-    seed: int = 1988,
-):
-    """生成音频"""
-    global model, dataset, config
+def generate_audio(prompt_audio_paths, prompt_texts, dialogue_text, dialect_prompts=None, seed=1988):
+    global model, dataset
     from soulxpodcast.config import SamplingParams
     
     torch.manual_seed(seed)
     np.random.seed(seed)
     random.seed(seed)
     
-    # 解析对话
     target_text_list = re.findall(r"(\[S[0-9]\][^\[\]]*)", dialogue_text)
     target_text_list = [t.strip() for t in target_text_list if t.strip()]
     
@@ -180,14 +143,7 @@ def generate_audio(
             spks.append(int(match.group(1)[2]) - 1)
             texts.append(match.group(2))
     
-    # 构建数据
-    dataitem = {
-        "key": "001",
-        "prompt_text": prompt_texts,
-        "prompt_wav": prompt_audio_paths,
-        "text": texts,
-        "spk": spks,
-    }
+    dataitem = {"key": "001", "prompt_text": prompt_texts, "prompt_wav": prompt_audio_paths, "text": texts, "spk": spks}
     
     use_dialect = dialect_prompts and any(d.strip() for d in dialect_prompts)
     if use_dialect:
@@ -196,7 +152,6 @@ def generate_audio(
     dataset.update_datasource([dataitem])
     data = dataset[0]
     
-    # 准备输入
     prompt_mels_for_llm, prompt_mels_lens_for_llm = s3tokenizer.padding(data["log_mel"])
     
     processed_data = {
@@ -217,10 +172,8 @@ def generate_audio(
         processed_data["dialect_prompt_text_tokens_for_llm"] = data["dialect_prompt_text_tokens"]
         processed_data["dialect_prefix"] = data["dialect_prefix"]
     
-    # 推理
     results = model.forward_longform(**processed_data)
     
-    # 拼接音频
     audio = None
     for wav in results['generated_wavs']:
         audio = wav if audio is None else torch.concat([audio, wav], axis=1)
@@ -230,37 +183,18 @@ def generate_audio(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期"""
     load_model()
     yield
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
 
-# 创建FastAPI应用
-app = FastAPI(
-    title="SoulX-Podcast API",
-    description="播客语音合成服务 - UI + API + MCP",
-    version="1.0.0",
-    lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-)
+app = FastAPI(title="SoulX-Podcast API", version="1.0.0", lifespan=lifespan, docs_url="/docs")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# 确保目录存在
 Path("api/temp").mkdir(parents=True, exist_ok=True)
 Path("api/outputs").mkdir(parents=True, exist_ok=True)
 
-
-# ==================== API 端点 ====================
 
 class HealthResponse(BaseModel):
     status: str
@@ -271,11 +205,7 @@ class HealthResponse(BaseModel):
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
 async def health():
     """健康检查"""
-    return HealthResponse(
-        status="healthy",
-        model_loaded=model is not None,
-        gpu=get_gpu_status()
-    )
+    return HealthResponse(status="healthy", model_loaded=model is not None, gpu=get_gpu_status())
 
 
 @app.get("/api/gpu", tags=["GPU"])
@@ -286,7 +216,7 @@ async def gpu_status():
 
 @app.post("/api/gpu/offload", tags=["GPU"])
 async def gpu_offload():
-    """释放GPU显存（注意：此操作会清空缓存但不卸载模型）"""
+    """清理GPU缓存"""
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return {"status": "cache_cleared"}
@@ -296,24 +226,23 @@ async def gpu_offload():
 async def api_generate(
     prompt_audio: List[UploadFile] = File(..., description="参考音频(1-4个)"),
     prompt_texts: List[str] = Form(..., description="参考文本"),
-    dialogue_text: str = Form(..., description="对话文本 [S1]xxx[S2]xxx"),
-    dialect_prompts: Optional[List[str]] = Form(None, description="方言提示"),
+    dialogue_text: str = Form(..., description="合成文本 [S1]xxx 或 [S1]xxx[S2]xxx"),
+    dialect_prompts: Optional[List[str]] = Form(None, description="方言提示 <|Sichuan|>/<|Yue|>/<|Henan|>"),
     seed: int = Form(1988, description="随机种子"),
 ):
     """
     生成播客语音
     
-    - prompt_audio: 参考音频文件列表
-    - prompt_texts: 对应的参考文本
-    - dialogue_text: 对话文本，格式 [S1]文本[S2]文本...
-    - dialect_prompts: 可选的方言提示
-    - seed: 随机种子
+    支持功能:
+    - 单人TTS: 上传1个音频，文本用[S1]
+    - 多人对话: 上传多个音频，文本用[S1][S2]...
+    - 方言: dialect_prompts使用 <|Sichuan|>/<|Yue|>/<|Henan|> 前缀
+    - 副语言: 文本中可用 <|laughter|> <|sigh|> <|breathing|> <|coughing|>
     """
     import uuid
     task_id = str(uuid.uuid4())[:8]
     
     try:
-        # 保存上传文件
         audio_paths = []
         for i, f in enumerate(prompt_audio):
             path = Path(f"api/temp/{task_id}_{i}.wav")
@@ -321,26 +250,15 @@ async def api_generate(
                 out.write(await f.read())
             audio_paths.append(str(path))
         
-        # 生成
-        sr, audio = generate_audio(
-            audio_paths, prompt_texts, dialogue_text,
-            dialect_prompts, seed
-        )
+        sr, audio = generate_audio(audio_paths, prompt_texts, dialogue_text, dialect_prompts, seed)
         
-        # 保存结果
         output_path = Path(f"api/outputs/{task_id}.wav")
         wavfile.write(str(output_path), sr, audio)
         
-        # 清理临时文件
         for p in audio_paths:
             Path(p).unlink(missing_ok=True)
         
-        return FileResponse(
-            str(output_path),
-            media_type="audio/wav",
-            filename=f"{task_id}.wav"
-        )
-    
+        return FileResponse(str(output_path), media_type="audio/wav", filename=f"{task_id}.wav")
     except Exception as e:
         logger.error(f"Generation failed: {e}", exc_info=True)
         raise HTTPException(500, str(e))
@@ -348,19 +266,15 @@ async def api_generate(
 
 @app.get("/download/{filename}", tags=["Download"])
 async def download(filename: str):
-    """下载生成的音频"""
+    """下载音频"""
     path = Path(f"api/outputs/{filename}")
     if not path.exists():
         raise HTTPException(404, "File not found")
     return FileResponse(str(path), media_type="audio/wav", filename=filename)
 
 
-# ==================== UI 页面 ====================
-
 def get_ui_html(lang: str = "zh-CN") -> str:
-    """生成UI HTML"""
     t = I18N.get(lang, I18N["en"])
-    
     return f'''<!DOCTYPE html>
 <html lang="{lang}">
 <head>
@@ -368,124 +282,33 @@ def get_ui_html(lang: str = "zh-CN") -> str:
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{t["title"]}</title>
     <style>
-        :root {{
-            --bg: #1a1a2e;
-            --card: #16213e;
-            --primary: #e94560;
-            --text: #eee;
-            --border: #0f3460;
-        }}
+        :root {{ --bg: #1a1a2e; --card: #16213e; --primary: #e94560; --text: #eee; --border: #0f3460; --tip: #2d4a3e; }}
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            min-height: 100vh;
-            padding: 20px;
-        }}
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 20px; }}
         .container {{ max-width: 1200px; margin: 0 auto; }}
-        header {{
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-            padding: 15px;
-            background: var(--card);
-            border-radius: 10px;
-        }}
-        h1 {{ font-size: 1.5rem; }}
-        .lang-select {{
-            padding: 8px 12px;
-            background: var(--border);
-            border: none;
-            color: var(--text);
-            border-radius: 5px;
-            cursor: pointer;
-        }}
-        .grid {{
-            display: grid;
-            grid-template-columns: 1fr 1fr 2fr;
-            gap: 20px;
-        }}
-        @media (max-width: 900px) {{
-            .grid {{ grid-template-columns: 1fr; }}
-        }}
-        .card {{
-            background: var(--card);
-            border-radius: 10px;
-            padding: 20px;
-        }}
-        .card h3 {{
-            margin-bottom: 15px;
-            color: var(--primary);
-            font-size: 1rem;
-        }}
-        label {{
-            display: block;
-            margin-bottom: 5px;
-            font-size: 0.9rem;
-            color: #aaa;
-        }}
-        input[type="file"], input[type="text"], input[type="number"], textarea {{
-            width: 100%;
-            padding: 10px;
-            margin-bottom: 15px;
-            background: var(--bg);
-            border: 1px solid var(--border);
-            border-radius: 5px;
-            color: var(--text);
-            font-size: 0.9rem;
-        }}
-        textarea {{ min-height: 200px; resize: vertical; }}
-        button {{
-            width: 100%;
-            padding: 12px;
-            background: var(--primary);
-            border: none;
-            border-radius: 5px;
-            color: white;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: opacity 0.2s;
-        }}
+        header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding: 15px; background: var(--card); border-radius: 10px; }}
+        h1 {{ font-size: 1.4rem; }}
+        .lang-select {{ padding: 8px 12px; background: var(--border); border: none; color: var(--text); border-radius: 5px; cursor: pointer; }}
+        .tips {{ background: var(--tip); padding: 12px 15px; border-radius: 8px; margin-bottom: 15px; font-size: 0.85rem; line-height: 1.6; }}
+        .tips strong {{ color: #7bed9f; }}
+        .grid {{ display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 15px; }}
+        @media (max-width: 900px) {{ .grid {{ grid-template-columns: 1fr; }} }}
+        .card {{ background: var(--card); border-radius: 10px; padding: 15px; }}
+        .card h3 {{ margin-bottom: 12px; color: var(--primary); font-size: 0.95rem; }}
+        label {{ display: block; margin-bottom: 4px; font-size: 0.85rem; color: #aaa; }}
+        input[type="file"], input[type="text"], input[type="number"], textarea {{ width: 100%; padding: 8px; margin-bottom: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: var(--text); font-size: 0.85rem; }}
+        textarea {{ min-height: 180px; resize: vertical; }}
+        button {{ width: 100%; padding: 10px; background: var(--primary); border: none; border-radius: 5px; color: white; font-size: 0.95rem; cursor: pointer; }}
         button:hover {{ opacity: 0.9; }}
         button:disabled {{ opacity: 0.5; cursor: not-allowed; }}
-        .gpu-status {{
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 10px;
-            background: var(--bg);
-            border-radius: 5px;
-            margin-bottom: 15px;
-            font-size: 0.85rem;
-        }}
-        .gpu-status button {{
-            width: auto;
-            padding: 5px 10px;
-            font-size: 0.8rem;
-        }}
-        #result {{ margin-top: 20px; }}
-        audio {{ width: 100%; margin-top: 10px; }}
-        .progress {{
-            height: 4px;
-            background: var(--border);
-            border-radius: 2px;
-            margin-top: 10px;
-            overflow: hidden;
-            display: none;
-        }}
-        .progress-bar {{
-            height: 100%;
-            background: var(--primary);
-            width: 0%;
-            animation: loading 2s infinite;
-        }}
-        @keyframes loading {{
-            0% {{ width: 0%; }}
-            50% {{ width: 70%; }}
-            100% {{ width: 100%; }}
-        }}
+        .gpu-status {{ display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--bg); border-radius: 5px; margin-bottom: 12px; font-size: 0.8rem; }}
+        .gpu-status button {{ width: auto; padding: 4px 10px; font-size: 0.75rem; }}
+        #result {{ margin-top: 15px; }}
+        audio {{ width: 100%; margin-top: 8px; }}
+        .progress {{ height: 3px; background: var(--border); border-radius: 2px; margin-top: 8px; overflow: hidden; display: none; }}
+        .progress-bar {{ height: 100%; background: var(--primary); animation: loading 2s infinite; }}
+        @keyframes loading {{ 0% {{ width: 0%; }} 50% {{ width: 70%; }} 100% {{ width: 100%; }} }}
+        .optional {{ color: #666; font-size: 0.75rem; }}
     </style>
 </head>
 <body>
@@ -500,6 +323,8 @@ def get_ui_html(lang: str = "zh-CN") -> str:
             </select>
         </header>
         
+        <div class="tips"><strong>{t["tips"]}</strong><br>{t["tips_content"]}</div>
+        
         <div class="gpu-status">
             <span>{t["gpu_status"]}: <span id="gpu-info">Loading...</span></span>
             <button onclick="offloadGPU()">{t["offload"]}</button>
@@ -508,41 +333,36 @@ def get_ui_html(lang: str = "zh-CN") -> str:
         <form id="form" enctype="multipart/form-data">
             <div class="grid">
                 <div class="card">
-                    <h3>👤 Speaker 1</h3>
-                    <label>{t["spk1_audio"]}</label>
+                    <h3>👤 Speaker 1 <span style="color:#7bed9f">(必需)</span></h3>
+                    <label>{t["spk_audio"]}</label>
                     <input type="file" name="prompt_audio" accept="audio/*" required>
-                    <label>{t["spk1_text"]}</label>
-                    <input type="text" name="prompt_texts" placeholder="参考音频对应的文本" required>
-                    <label>{t["spk1_dialect"]}</label>
-                    <input type="text" name="dialect_prompts" placeholder="可选: <|Sichuan|>方言文本">
+                    <label>{t["spk_text"]}</label>
+                    <input type="text" name="prompt_texts" placeholder="参考音频对应的文本内容" required>
+                    <label>{t["spk_dialect"]} <span class="optional">(可选)</span></label>
+                    <input type="text" name="dialect_prompts" placeholder="<|Sichuan|>方言示例文本">
                 </div>
                 
                 <div class="card">
-                    <h3>👤 Speaker 2</h3>
-                    <label>{t["spk2_audio"]}</label>
-                    <input type="file" name="prompt_audio" accept="audio/*" required>
-                    <label>{t["spk2_text"]}</label>
-                    <input type="text" name="prompt_texts" placeholder="参考音频对应的文本" required>
-                    <label>{t["spk2_dialect"]}</label>
-                    <input type="text" name="dialect_prompts" placeholder="可选: <|Sichuan|>方言文本">
+                    <h3>👤 Speaker 2 <span class="optional">(可选)</span></h3>
+                    <label>{t["spk_audio"]}</label>
+                    <input type="file" name="prompt_audio" accept="audio/*">
+                    <label>{t["spk_text"]}</label>
+                    <input type="text" name="prompt_texts" placeholder="多人对话时填写">
+                    <label>{t["spk_dialect"]} <span class="optional">(可选)</span></label>
+                    <input type="text" name="dialect_prompts" placeholder="<|Yue|>方言示例文本">
                 </div>
                 
                 <div class="card">
                     <h3>📝 {t["dialogue"]}</h3>
-                    <label>{t["dialogue_hint"]}</label>
-                    <textarea name="dialogue_text" placeholder="[S1] 你好，欢迎收听我们的播客！&#10;[S2] 大家好，今天我们来聊聊AI技术。&#10;[S1] 是的，AI发展真的很快！" required></textarea>
-                    
-                    <div style="display:flex;gap:10px;margin-bottom:15px;">
+                    <textarea name="dialogue_text" placeholder="[S1] 你好，欢迎收听我们的播客！&#10;[S2] 大家好，今天我们来聊聊AI技术。&#10;[S1] 是的，<|laughter|> AI发展真的很快！&#10;&#10;单人TTS示例:&#10;[S1] 这是一段单人语音合成的示例文本。" required></textarea>
+                    <div style="display:flex;gap:10px;margin-bottom:12px;">
                         <div style="flex:1">
                             <label>{t["seed"]}</label>
                             <input type="number" name="seed" value="1988">
                         </div>
                     </div>
-                    
                     <button type="submit" id="submit-btn">{t["generate"]}</button>
-                    <div class="progress" id="progress">
-                        <div class="progress-bar"></div>
-                    </div>
+                    <div class="progress" id="progress"><div class="progress-bar"></div></div>
                 </div>
             </div>
         </form>
@@ -550,30 +370,22 @@ def get_ui_html(lang: str = "zh-CN") -> str:
         <div id="result" class="card" style="display:none;">
             <h3>🎵 {t["result"]}</h3>
             <audio id="audio" controls></audio>
-            <a id="download" style="display:block;margin-top:10px;color:var(--primary);">Download</a>
+            <a id="download" style="display:block;margin-top:8px;color:var(--primary);">Download</a>
         </div>
     </div>
     
     <script>
-        function changeLang(lang) {{
-            window.location.href = '/?lang=' + lang;
-        }}
+        function changeLang(lang) {{ window.location.href = '/?lang=' + lang; }}
         
         async function updateGPU() {{
             try {{
                 const res = await fetch('/api/gpu');
                 const data = await res.json();
-                document.getElementById('gpu-info').textContent = 
-                    data.available ? data.memory_allocated + ' / ' + data.device : 'N/A';
-            }} catch(e) {{
-                document.getElementById('gpu-info').textContent = 'Error';
-            }}
+                document.getElementById('gpu-info').textContent = data.available ? data.memory_allocated + ' / ' + data.device : 'N/A';
+            }} catch(e) {{ document.getElementById('gpu-info').textContent = 'Error'; }}
         }}
         
-        async function offloadGPU() {{
-            await fetch('/api/gpu/offload', {{method: 'POST'}});
-            updateGPU();
-        }}
+        async function offloadGPU() {{ await fetch('/api/gpu/offload', {{method: 'POST'}}); updateGPU(); }}
         
         document.getElementById('form').onsubmit = async (e) => {{
             e.preventDefault();
@@ -588,23 +400,29 @@ def get_ui_html(lang: str = "zh-CN") -> str:
             
             try {{
                 const formData = new FormData(e.target);
-                const res = await fetch('/api/generate', {{
-                    method: 'POST',
-                    body: formData
-                }});
+                // 过滤空的可选字段
+                const newFormData = new FormData();
+                const audioFiles = formData.getAll('prompt_audio').filter(f => f.size > 0);
+                const texts = formData.getAll('prompt_texts').filter((t, i) => i < audioFiles.length && t.trim());
+                const dialects = formData.getAll('dialect_prompts').filter((t, i) => i < audioFiles.length);
                 
+                audioFiles.forEach(f => newFormData.append('prompt_audio', f));
+                texts.forEach(t => newFormData.append('prompt_texts', t));
+                dialects.forEach(t => newFormData.append('dialect_prompts', t));
+                newFormData.append('dialogue_text', formData.get('dialogue_text'));
+                newFormData.append('seed', formData.get('seed'));
+                
+                const res = await fetch('/api/generate', {{ method: 'POST', body: newFormData }});
                 if (!res.ok) throw new Error(await res.text());
                 
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
-                
                 document.getElementById('audio').src = url;
                 document.getElementById('download').href = url;
                 document.getElementById('download').download = 'podcast.wav';
                 result.style.display = 'block';
-            }} catch(err) {{
-                alert('Error: ' + err.message);
-            }} finally {{
+            }} catch(err) {{ alert('Error: ' + err.message); }}
+            finally {{
                 btn.disabled = false;
                 btn.textContent = '{t["generate"]}';
                 progress.style.display = 'none';
@@ -621,7 +439,7 @@ def get_ui_html(lang: str = "zh-CN") -> str:
 
 @app.get("/", response_class=HTMLResponse, tags=["UI"])
 async def ui(request: Request, lang: str = "zh-CN"):
-    """Web UI 界面"""
+    """Web UI"""
     return get_ui_html(lang)
 
 
