@@ -1,0 +1,27 @@
+# Core
+librosa
+numpy
+scipy
+s3tokenizer
+diffusers
+torch==2.7.1
+torchaudio==2.7.1
+triton>=3.0.0
+transformers==4.57.1
+accelerate==1.10.1
+onnxruntime
+onnxruntime-gpu
+einops
+
+# FastAPI
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+python-multipart>=0.0.6
+pydantic>=2.0.0
+aiofiles>=23.2.0
+
+# MCP
+fastmcp>=0.1.0
+
+# Huggingface
+huggingface_hub

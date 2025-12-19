@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "soulx-podcast": {
+      "command": "python",
+      "args": ["mcp_server.py"],
+      "cwd": "/home/neo/upload/SoulX-Podcast",
+      "env": {
+        "MODEL_PATH": "pretrained_models/SoulX-Podcast-1.7B",
+        "LLM_ENGINE": "hf",
+        "FP16_FLOW": "false"
+      }
+    }
+  }
+}

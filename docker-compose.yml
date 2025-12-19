@@ -1,0 +1,26 @@
+services:
+  soulx-podcast:
+    build: .
+    image: soulx-podcast:latest
+    container_name: soulx-podcast
+    runtime: nvidia
+    ports:
+      - "0.0.0.0:${PORT:-8000}:8000"
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-0}
+      - MODEL_PATH=/app/pretrained_models/SoulX-Podcast-1.7B
+      - LLM_ENGINE=${LLM_ENGINE:-hf}
+      - FP16_FLOW=${FP16_FLOW:-false}
+      - MAX_CONCURRENT_TASKS=${MAX_CONCURRENT_TASKS:-2}
+    volumes:
+      - ./pretrained_models:/app/pretrained_models:ro
+      - ./example:/app/example:ro
+      - ./outputs:/app/api/outputs
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
