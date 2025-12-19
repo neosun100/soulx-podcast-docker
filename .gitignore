@@ -2,8 +2,24 @@
 __pycache__/
 *.py[codz]
 *$py.class
+
+# Model files (large)
 pretrained_models/
 outputs/
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
 
 # API temporary files
 api/temp/
